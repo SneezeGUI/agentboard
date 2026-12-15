@@ -3368,12 +3368,16 @@ describe('server message handlers', () => {
     ws.data.currentTmuxTarget = 'agentboard:1.1'
 
     let sendKeysTarget = ''
+    let copyModeTarget = ''
     let displayTarget = ''
     spawnSyncImpl = ((...args: Parameters<typeof Bun.spawnSync>) => {
       const command = Array.isArray(args[0]) ? args[0] : [String(args[0])]
       const tmuxArgs = getTmuxArgs(command as string[])
       if (tmuxArgs[0] === 'send-keys') {
         sendKeysTarget = tmuxArgs[3] ?? ''
+      }
+      if (tmuxArgs[0] === 'copy-mode') {
+        copyModeTarget = tmuxArgs[2] ?? ''
       }
       if (tmuxArgs[0] === 'display-message') {
         displayTarget = tmuxArgs[3] ?? ''
@@ -3398,6 +3402,10 @@ describe('server message handlers', () => {
 
     websocket.message?.(
       ws as never,
+      JSON.stringify({ type: 'tmux-enter-copy-mode', sessionId: baseSession.id })
+    )
+    websocket.message?.(
+      ws as never,
       JSON.stringify({ type: 'tmux-cancel-copy-mode', sessionId: baseSession.id })
     )
     websocket.message?.(
@@ -3406,6 +3414,7 @@ describe('server message handlers', () => {
     )
 
     await waitFor(() => sent.some((message) => message.type === 'tmux-copy-mode-status'))
+    expect(copyModeTarget).toBe('agentboard:1.1')
     expect(sendKeysTarget).toBe('agentboard:1.1')
     expect(displayTarget).toBe('agentboard:1.1')
 
