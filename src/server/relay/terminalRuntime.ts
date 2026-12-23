@@ -13,6 +13,10 @@ import { matchesAttach, matchesTerminalIdentity, terminalIdentity, sendTerminal,
 export { createTerminalPeerData } from './terminalRuntimeTypes'
 export type { TerminalPeer, TerminalPeerData, TerminalRuntimeOptions } from './terminalRuntimeTypes'
 
+/** Pane lines replayed into the client on attach: the last 2000 lines of
+ * tmux scrollback plus the visible screen. */
+const ATTACH_REPLAY_LINES = 2000
+
 const COMMANDS = new Set(['terminal-attach', 'terminal-detach', 'terminal-input', 'terminal-paste', 'terminal-resize', 'tmux-cancel-copy-mode', 'tmux-check-copy-mode', 'tmux-enter-copy-mode', 'tmux-copy-mode-scroll'])
 
 export class TerminalRuntime {
@@ -225,7 +229,7 @@ export class TerminalRuntime {
     if (!this.current(peer, sequence)) return
     const effectiveTarget = terminal.ensureEffectiveTarget(target)
     const capture = this.options.capture ?? captureTerminalScreen
-    const history = await capture(effectiveTarget, session.remote ? session.host : undefined)
+    const history = await capture(effectiveTarget, session.remote ? session.host : undefined, ATTACH_REPLAY_LINES)
     if (!this.current(peer, sequence)) return
     // Every resume and switch verifies physical target identity. A retained
     // proxy can have completed an obsolete switch after its owner disconnected.

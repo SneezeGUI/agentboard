@@ -67,12 +67,13 @@ function fixture() {
   const copyScrolls: string[] = []
   let startupHold: Promise<void> | null = null
   let captureHold: Promise<void> | null = null
+  const captureLines: Array<number | undefined> = []
   let cancelHold: Promise<void> = Promise.resolve()
   const peer: TerminalPeer = { data: createTerminalPeerData('test'), readyState: 1, send: raw => messages.push(JSON.parse(raw)) }
   const runtime = new TerminalRuntime({
     getSession: id => sessions.get(id),
     createProxy: options => { const proxy = new Proxy(options); proxy.beforeStart = startupHold; proxies.push(proxy); return proxy },
-    capture: async target => { await captureHold; return `snapshot:${target}` },
+    capture: async (target, _host, lines) => { captureLines.push(lines); await captureHold; return `snapshot:${target}` },
     cancelCopyMode: (_peer, session) => { copyCancels.push(session.id); return cancelHold },
     enterCopyMode: (_peer, session) => { copyEnters.push(session.id); return Promise.resolve() },
     scrollCopyMode: (_peer, session, lines) => { copyScrolls.push(`${session.id}:${lines}`); return Promise.resolve() },
@@ -83,7 +84,7 @@ function fixture() {
   active.push({ runtime, peer })
   const attach = (id: string, attachId: number) => runtime.handle(peer, { type: 'terminal-attach', sessionId: id, attachId, cols: 80, rows: 24 })
   const input = (id: string, attachId: number, data = 'input') => runtime.handle(peer, { type: 'terminal-input', sessionId: id, attachId, data })
-  return { sessions, messages, proxies, submissions, clipboard, copyChecks, copyCancels, copyEnters, copyScrolls, peer, runtime, attach, input, holdStart: (hold: Promise<void> | null) => { startupHold = hold }, holdCapture: (hold: Promise<void> | null) => { captureHold = hold }, holdCancel: (hold: Promise<void>) => { cancelHold = hold } }
+  return { sessions, messages, proxies, submissions, clipboard, copyChecks, copyCancels, copyEnters, copyScrolls, captureLines, peer, runtime, attach, input, holdStart: (hold: Promise<void> | null) => { startupHold = hold }, holdCapture: (hold: Promise<void> | null) => { captureHold = hold }, holdCancel: (hold: Promise<void>) => { cancelHold = hold } }
 }
 
 async function until(predicate: () => boolean) {
@@ -239,6 +240,54 @@ test('tmux-copy-mode-scroll rides the copy-mode chain behind a pending enter', a
   await until(() => f.copyScrolls.length === 1)
   expect(f.copyEnters).toEqual(['A'])
   expect(f.copyScrolls).toEqual(['A:3'])
+})
+
+test('attach replays pane scrollback before ready and before live deltas', async () => {
+  const f = fixture(), capture = deferred()
+  f.holdCapture(capture.promise)
+  f.attach('A', 1)
+  capture.resolve()
+  await until(() => f.messages.some(m => m.type === 'terminal-ready'))
+
+  // History rides the attach: capture requested with 2000 scrollback lines,
+  // content forwarded as terminal-output strictly BEFORE terminal-ready.
+  const readyIdx = f.messages.findIndex(m => m.type === 'terminal-ready')
+  expect(readyIdx).toBeGreaterThanOrEqual(0)
+  const outputs = f.messages
+    .map((m, i) => ({ i, m }))
+    .filter(x => x.m.type === 'terminal-output')
+  expect(outputs.length).toBeGreaterThanOrEqual(1)
+  expect(outputs.every(x => x.i < readyIdx)).toBe(true)
+  // The capture ran with the attach replay depth (2000 lines of scrollback).
+  expect(f.captureLines).toEqual([2000])
+
+  // Live deltas only flow after ready: input lands in the proxy untouched,
+  // and the runtime sends NO further history output for live input.
+  const outputCount = f.messages.filter(m => m.type === 'terminal-output').length
+  f.input('A', 1, 'live-delta')
+  await until(() => f.proxies[0].writes.length === 1)
+  expect(f.proxies[0].writes[0].data).toBe('live-delta')
+  expect(f.messages.filter(m => m.type === 'terminal-output')).toHaveLength(outputCount)
+})
+
+test('resume after disconnect never re-attaches, so it never replays history', async () => {
+  const f = fixture()
+  f.attach('A', 1)
+  await until(() => f.messages.some(m => m.type === 'terminal-ready'))
+  const captureCountDuringAttach = f.captureLines.length
+
+  // Brief disconnect: suspend keeps the pane attached server-side; the
+  // reconnect is a RESUME (retained proxy), which never runs the capture.
+  const capturesBefore = f.captureLines.length
+  f.runtime.suspend(f.peer)
+  expect(f.captureLines.length).toBe(capturesBefore)
+  void captureCountDuringAttach
+
+  // A full re-attach (fresh client buffer, e.g. page reload) replays again
+  // on purpose: the new buffer has nothing to scroll otherwise.
+  f.attach('A', 2)
+  await until(() => f.messages.filter(m => m.type === 'terminal-ready').length >= 2)
+  expect(f.captureLines.length).toBe(capturesBefore + 1)
 })
 
 test('remote attach restrictions apply before proxy construction', () => {

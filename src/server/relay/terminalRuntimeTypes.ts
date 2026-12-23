@@ -47,7 +47,7 @@ export interface TerminalRuntimeOptions {
   onGroupedSessionCreated?: () => void
   onSubmit?: (sessionId: string) => void
   createProxy?: (options: TerminalProxyOptions) => ITerminalProxy
-  capture?: (target: string, host?: string) => Promise<string | null>
+  capture?: (target: string, host?: string, scrollbackLines?: number) => Promise<string | null>
   cancelCopyMode?: (peer: TerminalPeer, session: TerminalSession) => Promise<void>
   enterCopyMode?: (peer: TerminalPeer, session: TerminalSession) => Promise<void>
   scrollCopyMode?: (peer: TerminalPeer, session: TerminalSession, lines: number) => Promise<void>

@@ -22,9 +22,12 @@ export async function runTerminalTmux(args: string[], host?: string) {
   return timedSpawnAsync(command, { timeout: host ? config.remoteTimeoutMs : config.tmuxTimeoutMs, env: sanitizedTmuxEnv() })
 }
 
-export async function captureTerminalScreen(target: string, host?: string): Promise<string | null> {
+export async function captureTerminalScreen(target: string, host?: string, scrollbackLines?: number): Promise<string | null> {
   try {
-    const result = await runTerminalTmux(['capture-pane', '-t', target, '-p', '-J', ...(config.terminalColorsEnabled ? ['-e'] : [])], host)
+    // -S -<N> starts the capture N lines above the visible screen: the
+    // attach-time history replay includes the pane's scrollback.
+    const start = scrollbackLines ? ['-S', `-${Math.trunc(scrollbackLines)}`] : []
+    const result = await runTerminalTmux(['capture-pane', ...start, '-t', target, '-p', '-J', ...(config.terminalColorsEnabled ? ['-e'] : [])], host)
     return result.exitCode === 0 && result.stdout.trim() ? normalizeCapturedHistory(result.stdout) : null
   } catch {
     return null

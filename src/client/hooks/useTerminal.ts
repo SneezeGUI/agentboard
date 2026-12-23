@@ -756,7 +756,7 @@ export function useTerminal({
       fontSize,
       lineHeight: computedLineHeight,
       letterSpacing,
-      scrollback: 0, // Disabled - we use tmux scrollback instead
+      scrollback: 2000, // Holds the attach-time pane history replay
       cursorBlink: false,
       cursorStyle: 'underline',
       // PTY/tmux output already carries cursor movement. Rewriting LF as CRLF
