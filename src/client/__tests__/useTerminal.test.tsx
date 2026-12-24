@@ -404,6 +404,7 @@ function TerminalHarness(props: {
   onStickyCtrlConsumed?: () => void
   transcriptWheelMode?: boolean
   onOpenTranscript?: () => void
+  suppressAppMouseTracking?: boolean
 }) {
   const { containerRef, isTmuxCopyMode } = useTerminal({
     ...props,
@@ -2035,6 +2036,67 @@ describe('useTerminal', () => {
       data: 'x',
     })
     expect(sendCalls.some((call) => call.type === 'tmux-cancel-copy-mode')).toBe(false)
+
+    act(() => {
+      renderer.unmount()
+    })
+  })
+
+  test('suppressAppMouseTracking: appMouse=true keeps xterm tracking off (kimi)', async () => {
+    globalAny.navigator = {
+      userAgent: 'Chrome',
+      platform: 'MacIntel',
+      maxTouchPoints: 0,
+      clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') },
+    } as unknown as Navigator
+
+    const sendCalls: Array<Record<string, unknown>> = []
+    const listeners: Array<(message: ServerMessage) => void> = []
+    const { container } = createContainerMock()
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <TerminalHarness
+          sessionId="session-1"
+          tmuxTarget="agentboard:@1"
+          sendMessage={(message) => { sendCalls.push(message) }}
+          subscribe={(listener) => {
+            listeners.push(listener); listener({ type: 'terminal-ready', sessionId: 'session-1' })
+            return () => {}
+          }}
+          theme={{ background: '#000' }}
+          fontSize={12}
+          suppressAppMouseTracking
+        />,
+        { createNodeMock: () => container },
+      )
+      await Promise.resolve()
+    })
+
+    const terminal = TerminalMock.instances[0]
+    if (!terminal) throw new Error('Expected terminal instance')
+
+    // The app claims mouse (kimi >=2.x) but suppression keeps xterm clean,
+    // so the custom wheel handler stays alive: wheel-up engages copy mode.
+    act(() => {
+      listeners[0]?.({
+        type: 'tmux-copy-mode-status',
+        sessionId: 'session-1',
+        inCopyMode: false,
+        appMouse: true,
+      })
+    })
+    expect(terminal.writes.some((write) => write.includes('\x1b[?1002h'))).toBe(false)
+    expect(terminal.modes.mouseTrackingMode).toBe('none')
+
+    sendCalls.length = 0
+    terminal.scrollLinesCalls.length = 0
+    act(() => {
+      terminal.emitWheel({ deltaY: -30, target: container } as unknown as WheelEvent)
+    })
+    expect(sendCalls.some((call) => call.type === 'tmux-enter-copy-mode')).toBe(true)
+    expect(sendCalls.some((call) => call.type === 'terminal-input')).toBe(false)
 
     act(() => {
       renderer.unmount()

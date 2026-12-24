@@ -214,6 +214,10 @@ export default function Terminal({
     onPasteFiles: (input) => pasteFilesRef.current(input),
     onPasteError: (message) => pasteErrorRef.current(message),
     onStickyCtrlConsumed: () => stickyCtrlConsumedRef.current(),
+    // kimi ≥2.x claims mouse tracking, which would bypass the custom wheel
+    // handler (copy mode) — keep tracking off so wheel-up scrolls the pane's
+    // real tmux scrollback.
+    suppressAppMouseTracking: !isReadOnly && session?.agentType === 'kimi',
     allowAttach: !isReadOnly,
     deferInput: recoveryDraft.pending,
     onDeferredInput: recoveryDraft.capture,

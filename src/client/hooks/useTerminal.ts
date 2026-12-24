@@ -356,6 +356,11 @@ interface UseTerminalOptions {
   transcriptWheelMode?: boolean
   /** Called on the first wheel-up while transcriptWheelMode is active. */
   onOpenTranscript?: () => void
+  /** Never let the app's mouse tracking reach xterm for this session: the
+   * custom wheel handler (copy mode / transcript) must stay alive even when
+   * the TUI claims mouse (kimi ≥2.x does; its own wheel scroll is unreliable
+   * in the browser terminal). */
+  suppressAppMouseTracking?: boolean
 }
 
 export function useTerminal({
@@ -383,6 +388,7 @@ export function useTerminal({
   onStickyCtrlConsumed,
   transcriptWheelMode = false,
   onOpenTranscript,
+  suppressAppMouseTracking = false,
 }: UseTerminalOptions) {
   const previewSession = useRef({ sessionId, agentType, agentSessionId })
   previewSession.current = { sessionId, agentType, agentSessionId }
@@ -392,6 +398,8 @@ export function useTerminal({
   onStickyCtrlConsumedRef.current = onStickyCtrlConsumed
   const transcriptWheelModeRef = useRef(transcriptWheelMode)
   transcriptWheelModeRef.current = transcriptWheelMode
+  const suppressAppMouseTrackingRef = useRef(suppressAppMouseTracking)
+  suppressAppMouseTrackingRef.current = suppressAppMouseTracking
   const onOpenTranscriptRef = useRef(onOpenTranscript)
   onOpenTranscriptRef.current = onOpenTranscript
   const onPasteErrorRef = useRef(onPasteError)
@@ -2050,7 +2058,9 @@ export function useTerminal({
           // wheel and the custom handler (and the transcript overlay) would
           // never run. Claude Code's own wheel handling proved unreliable
           // here — the wire transcript is the history surface instead.
-          const wantTracking = nextAppMouse && !transcriptWheelModeRef.current
+          // transcriptWheelMode implies suppression too: the overlay owns
+          // wheel-up, so the app must never own the mouse.
+          const wantTracking = (nextAppMouse && !suppressAppMouseTrackingRef.current) && !transcriptWheelModeRef.current
           const mode = terminal.modes.mouseTrackingMode
           if (wantTracking ? mode !== 'drag' : mode !== 'none') {
             writeTerminal(wantTracking ? ENABLE_MOUSE_TRACKING : DISABLE_MOUSE_TRACKING)
