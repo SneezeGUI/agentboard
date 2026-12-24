@@ -36,7 +36,6 @@ import { clipboardFiles } from '../utils/browserFiles'
 import SessionDrawer from './SessionDrawer'
 import MobileSessionPeek from './MobileSessionPeek'
 import SessionPreviewContent from './SessionPreviewContent'
-import TranscriptOverlay from './TranscriptOverlay'
 import {
   AlertTriangleIcon,
   ArrowDownIcon,
@@ -144,10 +143,6 @@ export default function Terminal({
   const [copyModeHintVisible, setCopyModeHintVisible] = useState(false)
   const copyModeHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [isSelectingText, setIsSelectingText] = useState(false)
-  // Claude-type sessions: wheel-up opens the conversation transcript overlay
-  // instead of tmux copy mode (their TUI redraws in place — tmux holds only
-  // fragments, never the readable conversation).
-  const [transcriptOpen, setTranscriptOpen] = useState(false)
   const [showEndConfirm, setShowEndConfirm] = useState(false)
   const [showMoreMenu, setShowMoreMenu] = useState(false)
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
@@ -219,9 +214,6 @@ export default function Terminal({
     onPasteFiles: (input) => pasteFilesRef.current(input),
     onPasteError: (message) => pasteErrorRef.current(message),
     onStickyCtrlConsumed: () => stickyCtrlConsumedRef.current(),
-    transcriptWheelMode:
-      !isReadOnly && session?.agentType === 'claude' && !!session?.agentSessionId,
-    onOpenTranscript: () => setTranscriptOpen(true),
     allowAttach: !isReadOnly,
     deferInput: recoveryDraft.pending,
     onDeferredInput: recoveryDraft.capture,
@@ -250,10 +242,6 @@ export default function Terminal({
   }, [setStickyCtrl])
   stickyCtrlConsumedRef.current = () => setCtrlActiveState(false)
   // A session switch must not carry the previous conversation's overlay.
-  useEffect(() => {
-    setTranscriptOpen(false)
-  }, [session?.id])
-
   resetNativeInputRef.current = resetNativeInput
   const snapshot = useTerminalSnapshot({ sessionId: session?.id ?? null, sendMessage, subscribe })
   const snapshotOpen = snapshot.state.status !== 'closed'
@@ -1651,13 +1639,6 @@ export default function Terminal({
               <SessionPreviewContent session={hibernatingSession} />
             </div>
           </div>
-        )}
-
-        {/* Conversation transcript for claude-type sessions (see
-            TranscriptOverlay): wheel-up/swipe-up opens it over the terminal
-            surface; Live or Escape returns. */}
-        {transcriptOpen && session && !isSelectingText && (
-          <TranscriptOverlay session={session} onClose={() => setTranscriptOpen(false)} />
         )}
 
         {/* Copy-mode feedback: on touch devices a compact tap-through pill
