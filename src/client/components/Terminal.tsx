@@ -155,6 +155,9 @@ export default function Terminal({
   const endSessionButtonRef = useRef<HTMLButtonElement>(null)
   const pasteFilesRef = useRef<(input: BrowserPaste) => void>(() => {})
   const pasteErrorRef = useRef<(message: string) => void>(() => {})
+  // Late-bound because ctrlActive state is declared below the useTerminal
+  // call; the IME path fires this when it consumes the sticky Ctrl.
+  const stickyCtrlConsumedRef = useRef<() => void>(() => {})
   const isRemoteSession = session?.remote === true
   const remoteAllowControl = useSessionStore((s) => s.remoteAllowControl)
   const remoteAllowAttach = useSessionStore((s) => s.remoteAllowAttach)
@@ -210,6 +213,7 @@ export default function Terminal({
     agentSessionId: session?.agentSessionId,
     onPasteFiles: (input) => pasteFilesRef.current(input),
     onPasteError: (message) => pasteErrorRef.current(message),
+    onStickyCtrlConsumed: () => stickyCtrlConsumedRef.current(),
     allowAttach: !isReadOnly,
     deferInput: recoveryDraft.pending,
     onDeferredInput: recoveryDraft.capture,
@@ -236,6 +240,7 @@ export default function Terminal({
     setCtrlActiveState(next)
     setStickyCtrl(next)
   }, [setStickyCtrl])
+  stickyCtrlConsumedRef.current = () => setCtrlActiveState(false)
 
   resetNativeInputRef.current = resetNativeInput
   const snapshot = useTerminalSnapshot({ sessionId: session?.id ?? null, sendMessage, subscribe })

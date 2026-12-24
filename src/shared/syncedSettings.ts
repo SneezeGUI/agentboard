@@ -331,8 +331,14 @@ function isValidSyncedPreset(value: unknown): boolean {
 
 const VALIDATORS: Record<SyncedSettingsKey, (value: unknown) => boolean> = {
   theme: (v) => v === 'dark' || v === 'light' || v === 'system',
+  // The stored array mixes custom presets with appended built-ins
+  // (includeBuiltInPresets), so the legacy 50-total bound can reject a
+  // previously valid 50-custom config once built-ins are added. Bound
+  // custom presets at 50 and the total at a generous sync-payload cap.
   commandPresets: (v) =>
-    Array.isArray(v) && v.length <= 50 && v.every(isValidSyncedPreset),
+    Array.isArray(v) && v.length <= 100 &&
+    v.filter((p) => (p as { isBuiltIn?: boolean })?.isBuiltIn !== true).length <= 50 &&
+    v.every(isValidSyncedPreset),
   defaultPresetId: (v) => typeof v === 'string' && v.length <= 128,
   defaultProjectDir: (v) => typeof v === 'string' && v.length <= 4096,
   lastProjectPath: (v) =>

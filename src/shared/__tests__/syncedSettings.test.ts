@@ -248,3 +248,27 @@ describe('migrateManualSessionOrder', () => {
     expect(migrateManualSessionOrder(['a'.repeat(513)])).toEqual({ version: 2, order: [], groups: [] })
   })
 })
+
+describe('synced commandPresets count bound', () => {
+  const preset = (id: string, isBuiltIn: boolean) => ({
+    id, label: id, command: 'echo hi', isBuiltIn,
+  })
+
+  test('50 custom presets plus appended built-ins stay valid', () => {
+    const presets = [
+      ...Array.from({ length: 50 }, (_, i) => preset(`custom-${i}`, false)),
+      ...Array.from({ length: 10 }, (_, i) => preset(`built-in-${i}`, true)),
+    ]
+    expect(isValidSyncedSetting('commandPresets', presets)).toBe(true)
+  })
+
+  test('more than 50 custom presets still fail', () => {
+    const presets = Array.from({ length: 51 }, (_, i) => preset(`custom-${i}`, false))
+    expect(isValidSyncedSetting('commandPresets', presets)).toBe(false)
+  })
+
+  test('an absurd total still fails the payload cap', () => {
+    const presets = Array.from({ length: 101 }, (_, i) => preset(`built-in-${i}`, true))
+    expect(isValidSyncedSetting('commandPresets', presets)).toBe(false)
+  })
+})

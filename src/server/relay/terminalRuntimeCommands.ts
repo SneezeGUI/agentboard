@@ -22,10 +22,23 @@ export async function runTerminalTmux(args: string[], host?: string) {
   return timedSpawnAsync(command, { timeout: host ? config.remoteTimeoutMs : config.tmuxTimeoutMs, env: sanitizedTmuxEnv() })
 }
 
+/** True while the pane's application holds the alternate screen (vim, htop,
+ * full-screen TUIs). There the scrollback above the visible screen is the
+ * stale pre-TUI shell output — replaying it corrupts the attach view. */
+export async function paneAlternateOn(target: string, host?: string): Promise<boolean> {
+  try {
+    const result = await runTerminalTmux(['display-message', '-p', '-t', target, '#{alternate_on}'], host)
+    return result.exitCode === 0 && result.stdout.trim() === '1'
+  } catch {
+    return false
+  }
+}
+
 export async function captureTerminalScreen(target: string, host?: string, scrollbackLines?: number): Promise<string | null> {
   try {
     // -S -<N> starts the capture N lines above the visible screen: the
-    // attach-time history replay includes the pane's scrollback.
+    // attach-time history replay includes the pane's scrollback. A value of
+    // 0 captures the visible screen only (alternate-screen panes).
     const start = scrollbackLines ? ['-S', `-${Math.trunc(scrollbackLines)}`] : []
     const result = await runTerminalTmux(['capture-pane', ...start, '-t', target, '-p', '-J', ...(config.terminalColorsEnabled ? ['-e'] : [])], host)
     return result.exitCode === 0 && result.stdout.trim() ? normalizeCapturedHistory(result.stdout) : null

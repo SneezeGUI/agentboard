@@ -127,8 +127,18 @@ export function buildSequence<T>(
   sessions: readonly T[],
   getKey: (session: T) => string
 ): ManualSequenceItem<T>[] {
-  const byKey = new Map<string, T>()
-  for (const session of sessions) byKey.set(getKey(session), session)
+  // Two live rows can share one order key (the same agent conversation id
+  // from two windows). Keying by a bare map would silently drop all but the
+  // last one, so buckets keep every row: the first bucket entry answers
+  // order/membership lookups, extras render as trailing rows instead of
+  // vanishing.
+  const byKey = new Map<string, T[]>()
+  for (const session of sessions) {
+    const key = getKey(session)
+    const bucket = byKey.get(key)
+    if (bucket) bucket.push(session)
+    else byKey.set(key, [session])
+  }
   const memberOf = new Set<string>()
   for (const group of state.groups) {
     for (const member of group.members) memberOf.add(member)
@@ -165,7 +175,7 @@ export function buildSequence<T>(
         for (const member of visibleMembers) {
           items.push({
             kind: 'session',
-            session: byKey.get(member)!,
+            session: byKey.get(member)![0],
             chunk: groupHeaderDropId(group.id),
           })
         }
@@ -176,18 +186,23 @@ export function buildSequence<T>(
       continue
     }
     if (memberOf.has(key)) continue
-    const session = byKey.get(key)
-    if (session === undefined) continue
+    const bucket = byKey.get(key)
+    if (bucket === undefined) continue
     if (!lastWasUngrouped) ungroupedRuns += 1
     lastWasUngrouped = true
     ledWithUngroupedRow = true
-    items.push({ kind: 'session', session, chunk: `ungrouped:${ungroupedRuns}` })
+    items.push({ kind: 'session', session: bucket[0], chunk: `ungrouped:${ungroupedRuns}` })
   }
   // Visible sessions with no order entry and no membership render after
-  // everything, in the given (sorted) order.
-  for (const [key, session] of byKey) {
+  // everything, in the given (sorted) order. Duplicate-key rows (bucket
+  // entries beyond the first) always render trailing: their shared key is
+  // already spoken for, but the row itself must not disappear.
+  for (const [key, bucket] of byKey) {
     if (!orderKeys.has(key) && !memberOf.has(key)) {
-      items.push({ kind: 'session', session, trailing: true, chunk: 'trailing' })
+      items.push({ kind: 'session', session: bucket[0], trailing: true, chunk: 'trailing' })
+    }
+    for (const extra of bucket.slice(1)) {
+      items.push({ kind: 'session', session: extra, trailing: true, chunk: 'trailing' })
     }
   }
   return items

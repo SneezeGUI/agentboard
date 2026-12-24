@@ -8,7 +8,7 @@ import type { ITerminalProxy, TerminalProxyOptions } from '../terminal'
 import type { ClientMessage, TerminalErrorCode } from '../../shared/types'
 import { isValidSessionId, isValidTmuxTarget } from '../validators'
 import { armRelayClipboard, startRelayClipboard, stopRelayClipboard } from './terminalRuntimeClipboard'
-import { cancelTerminalCopyMode, captureTerminalScreen, checkTerminalCopyMode, enterTerminalCopyMode, scrollTerminalCopyMode, terminalSshOptions } from './terminalRuntimeCommands'
+import { cancelTerminalCopyMode, captureTerminalScreen, checkTerminalCopyMode, enterTerminalCopyMode, paneAlternateOn, scrollTerminalCopyMode, terminalSshOptions } from './terminalRuntimeCommands'
 import { matchesAttach, matchesTerminalIdentity, terminalIdentity, sendTerminal, type TerminalMessage, type TerminalPeer, type TerminalRuntimeOptions } from './terminalRuntimeTypes'
 export { createTerminalPeerData } from './terminalRuntimeTypes'
 export type { TerminalPeer, TerminalPeerData, TerminalRuntimeOptions } from './terminalRuntimeTypes'
@@ -16,6 +16,53 @@ export type { TerminalPeer, TerminalPeerData, TerminalRuntimeOptions } from './t
 /** Pane lines replayed into the client on attach: the last 2000 lines of
  * tmux scrollback plus the visible screen. */
 const ATTACH_REPLAY_LINES = 2000
+/** Replay byte budget: retained relay clients tolerate at most 1 MiB of
+ * unacknowledged output (leases.ts) before the overload guard disconnects
+ * them. ANSI-heavy 2000-line captures can exceed that, so the replay itself
+ * is capped well below the budget, keeping the most recent content. */
+const ATTACH_REPLAY_MAX_BYTES = 512 * 1024
+
+/** Trim a replay capture to the byte budget, keeping the most recent lines.
+ * Cuts at a line start and never opens with a dangling UTF-16 surrogate
+ * half. */
+export function boundReplayBytes(history: string, maxBytes = ATTACH_REPLAY_MAX_BYTES): string {
+  if (Buffer.byteLength(history, 'utf8') <= maxBytes) return history
+  // Grow the kept suffix one line at a time from the end until the next
+  // line would exceed the budget: the longest line-aligned suffix that fits.
+  // `search` strictly decreases so the walk always terminates.
+  let cut = history.length
+  let search = history.length - 1
+  while (search >= 0) {
+    const newline = history.lastIndexOf('\n', search)
+    if (newline === -1) { cut = 0; break }
+    const candidate = newline + 1 // line start
+    if (Buffer.byteLength(history.slice(candidate), 'utf8') > maxBytes) break
+    cut = candidate
+    search = newline - 1
+  }
+  // A line start can land between the halves of a surrogate pair (the high
+  // half ended the previous line); skipping the lone low half keeps the
+  // first written chunk well-formed.
+  if (history.charCodeAt(cut) >= 0xdc00 && history.charCodeAt(cut) <= 0xdfff) cut += 1
+  return history.slice(cut)
+}
+
+/** Split into chunks that never break a UTF-16 surrogate pair across the
+ * boundary: xterm.write receives each chunk separately, and a lone
+ * surrogate would render as a replacement character. */
+export function chunkReplay(history: string, size = 12_000): string[] {
+  const chunks: string[] = []
+  for (let start = 0; start < history.length; ) {
+    let end = Math.min(start + size, history.length)
+    if (end < history.length) {
+      const code = history.charCodeAt(end - 1)
+      if (code >= 0xd800 && code <= 0xdbff) end -= 1 // move the high surrogate down
+    }
+    chunks.push(history.slice(start, end))
+    start = end
+  }
+  return chunks
+}
 
 const COMMANDS = new Set(['terminal-attach', 'terminal-detach', 'terminal-input', 'terminal-paste', 'terminal-resize', 'tmux-cancel-copy-mode', 'tmux-check-copy-mode', 'tmux-enter-copy-mode', 'tmux-copy-mode-scroll'])
 
@@ -229,7 +276,12 @@ export class TerminalRuntime {
     if (!this.current(peer, sequence)) return
     const effectiveTarget = terminal.ensureEffectiveTarget(target)
     const capture = this.options.capture ?? captureTerminalScreen
-    const history = await capture(effectiveTarget, session.remote ? session.host : undefined, ATTACH_REPLAY_LINES)
+    // Alternate-screen panes (vim, htop, full-screen TUIs) hold stale
+    // pre-TUI shell output above the visible screen; replaying it corrupts
+    // the attach view, so those panes replay the visible screen only.
+    const altScreen = await paneAlternateOn(effectiveTarget, session.remote ? session.host : undefined)
+    // 0 captures the visible screen only (captureTerminalScreen omits -S).
+    const history = await capture(effectiveTarget, session.remote ? session.host : undefined, altScreen ? 0 : ATTACH_REPLAY_LINES)
     if (!this.current(peer, sequence)) return
     // Every resume and switch verifies physical target identity. A retained
     // proxy can have completed an obsolete switch after its owner disconnected.
@@ -239,8 +291,9 @@ export class TerminalRuntime {
       peer.data.currentTmuxTarget = effectiveTarget
       peer.data.attachedIdentity = identity
       if (history) {
-        for (let offset = 0; offset < history.length; offset += 12_000) {
-          sendTerminal(peer, { type: 'terminal-output', sessionId, data: history.slice(offset, offset + 12_000) })
+        const bounded = boundReplayBytes(history)
+        for (const chunk of chunkReplay(bounded)) {
+          sendTerminal(peer, { type: 'terminal-output', sessionId, data: chunk })
         }
       }
     })

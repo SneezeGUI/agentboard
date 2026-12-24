@@ -328,8 +328,18 @@ test('Bottom: drag-reorder lands rows where they are dropped and survives reload
 
   const expected = [n3, n0, n2, n1]
   await expect.poll(() => namesTopToBottom(sidebar, prefix)).toEqual(expected)
+  // manualSessionOrder persists as the v2 object ({version, order, groups}),
+  // not the legacy flat array; assert the written shape directly.
   await expect
-    .poll(() => harness.puts.some((put) => Array.isArray(put.manualSessionOrder)))
+    .poll(() =>
+      harness.puts.some((put) => {
+        const order = put.manualSessionOrder as { version?: number; order?: unknown } | undefined
+        return (
+          typeof order === 'object' && order !== null && (order as { version?: number }).version === 2 &&
+          Array.isArray((order as { order?: unknown[] }).order)
+        )
+      })
+    )
     .toBe(true)
   expect(harness.settings.sessionSortMode).toBe('manual')
 

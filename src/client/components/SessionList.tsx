@@ -280,6 +280,13 @@ export default function SessionList({
   // grouped renderer could no longer match them, silently dropping the row
   // from its group.
   useEffect(() => {
+    // Never prune against a not-yet-loaded or transiently-empty catalog: an
+    // empty live-key set would erase every member and order key and persist
+    // the wipe (the reload/reconnect group-loss class of bug). Stale keys
+    // from genuinely killed sessions are pruned on the next non-empty
+    // snapshot instead.
+    if (loading) return
+    if (sessions.length === 0 && dormantSessions.length === 0) return
     if (manualSessionOrder.order.length === 0 && manualSessionOrder.groups.length === 0) return
     const currentIds = new Set<string>()
     const remap = new Map<string, string>()
@@ -299,7 +306,7 @@ export default function SessionList({
     if (validOrder !== manualSessionOrder) {
       setManualSessionOrder(validOrder)
     }
-  }, [sessions, dormantSessions, manualSessionOrder, setManualSessionOrder])
+  }, [sessions, dormantSessions, loading, manualSessionOrder, setManualSessionOrder])
 
   // Manual mode's flat order for sortSessions: ungrouped sessions in `order`
   // sequence, then each group's members — the visual order of the grouped

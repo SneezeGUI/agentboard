@@ -1,7 +1,7 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import type { Session } from '../../shared/types'
 import type { ITerminalProxy, TerminalProxyOptions } from '../terminal'
-import { TerminalRuntime, createTerminalPeerData, type TerminalPeer } from '../relay/terminalRuntime'
+import { TerminalRuntime, boundReplayBytes, chunkReplay, createTerminalPeerData, type TerminalPeer } from '../relay/terminalRuntime'
 import { parseRelayBuffers } from '../relay/terminalRuntimeClipboard'
 import { config } from '../config'
 
@@ -441,4 +441,44 @@ test('SSH host A to B to A assigns replacement proxies distinct bootstrap sessio
     expect(new Set(f.proxies.map(proxy => proxy.options.sessionName)).size).toBe(3)
     expect(f.proxies.map(proxy => proxy.disposed)).toEqual([true, true, false])
   } finally { config.remoteAllowAttach = allowed }
+})
+
+describe('attach replay bounds', () => {
+  test('boundReplayBytes keeps an under-budget capture untouched', () => {
+    const history = 'line\n'.repeat(100)
+    expect(boundReplayBytes(history, 1024)).toBe(history)
+  })
+
+  test('boundReplayBytes trims to the budget keeping the most recent lines', () => {
+    const lines = Array.from({ length: 100 }, (_, i) => `line-${i}`)
+    const history = lines.join('\n') + '\n'
+    const bounded = boundReplayBytes(history, 100)
+    expect(Buffer.byteLength(bounded, 'utf8')).toBeLessThanOrEqual(100)
+    expect(bounded.startsWith('line-')).toBe(true)
+    expect(bounded.endsWith('\n')).toBe(true)
+    // The oldest lines are dropped, the newest kept.
+    expect(bounded).toContain('line-99')
+    expect(bounded).not.toContain('line-0\n')
+  })
+
+  test('boundReplayBytes never starts with a dangling surrogate half', () => {
+    // "𝄞" (U+1D11E) is a surrogate pair; place it at a cut boundary.
+    const history = 'a'.repeat(90) + '\n𝄞'.repeat(20) + '\n'
+    const bounded = boundReplayBytes(history, 64)
+    const first = bounded.codePointAt(0)!
+    expect(first >= 0xdc00 && first <= 0xdfff).toBe(false)
+  })
+
+  test('chunkReplay never splits a surrogate pair across chunks', () => {
+    const history = '𝄞'.repeat(10_000)
+    const chunks = chunkReplay(history, 12_000)
+    expect(chunks.length).toBeGreaterThan(1)
+    for (const chunk of chunks) {
+      const last = chunk.charCodeAt(chunk.length - 1)
+      const first = chunk.length > 0 ? chunk.charCodeAt(0) : 0
+      expect(last >= 0xd800 && last <= 0xdbff).toBe(false)
+      expect(first >= 0xdc00 && first <= 0xdfff).toBe(false)
+    }
+    expect(chunks.join('')).toBe(history)
+  })
 })

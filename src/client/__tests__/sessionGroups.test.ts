@@ -95,6 +95,17 @@ describe('buildSequence', () => {
     expect(trailing.map((item) => item.kind === 'session' && getKey(item.session))).toEqual(['x', 'y'])
   })
 
+  test('two live sessions sharing one order key both render (first claimed, extra trailing)', () => {
+    const st = state(['a', 'dup'], [])
+    const dupA = { ...make('a'), tmuxWindow: 'other:1' }
+    const items = buildSequence(st, [make('a'), dupA, make('dup')], getKey)
+    const sessions = items.filter((item) => item.kind === 'session')
+    expect(sessions).toHaveLength(3)
+    const idOf = (item: (typeof sessions)[number]) => (item.kind === 'session' ? item.session.id : '')
+    expect(sessions.filter((item) => idOf(item) === 'a').map((item) => Boolean((item as { trailing?: boolean }).trailing))).toEqual([false, true])
+    expect(sessions.some((item) => idOf(item) === 'dup' && !item.trailing)).toBe(true)
+  })
+
   test('collapsed groups skip their member rows but keep the count', () => {
     const st = state(['a', 'g1', 'g2'], [group('g1', ['b'], 'Work', true), group('g2', ['c'], 'Play')])
     expect(buildSequence(st, [make('a'), make('b'), make('c')], getKey)).toEqual([

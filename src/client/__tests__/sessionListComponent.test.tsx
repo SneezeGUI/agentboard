@@ -605,6 +605,43 @@ describe('SessionList manual session groups', () => {
     act(() => empty.unmount())
   })
 
+  test('prune never runs against a loading or empty catalog (group wipe guard)', () => {
+    const orderState = v2(['grp-1'], [grp('grp-1', ['s2'])])
+    const renderWithLoading = (loading: boolean, sessions: Session[]) => {
+      useSettingsStore.setState({ sessionSortMode: 'manual', manualSessionOrder: orderState })
+      let renderer!: TestRenderer.ReactTestRenderer
+      act(() => {
+        renderer = TestRenderer.create(
+          <SessionList
+            sessions={sessions}
+            selectedSessionId={null}
+            loading={loading}
+            error={null}
+            onSelect={() => {}}
+            onRename={() => {}}
+          />
+        )
+      })
+      return renderer
+    }
+    const members = () => useSettingsStore.getState().manualSessionOrder.groups[0]?.members
+
+    // Loading: nothing pruned even with zero sessions.
+    let r = renderWithLoading(true, [])
+    expect(members()).toEqual(['s2'])
+    act(() => r.unmount())
+
+    // Loaded but transiently empty (reload/reconnect window): retained.
+    r = renderWithLoading(false, [])
+    expect(members()).toEqual(['s2'])
+    act(() => r.unmount())
+
+    // Live non-empty catalog without the member: pruned as before.
+    r = renderWithLoading(false, [makeSession({ id: 's1', name: 'free' })])
+    expect(members()).toEqual([])
+    act(() => r.unmount())
+  })
+
   test('the new-group button appears only in manual mode', () => {
     useSettingsStore.setState({ sessionSortMode: 'status' })
     let renderer!: TestRenderer.ReactTestRenderer

@@ -348,6 +348,9 @@ interface UseTerminalOptions {
   /** Caller-owned mirror of the sticky quick-key Ctrl; lets tests (and the
    * Terminal boundary) drive the onData modifier application directly. */
   stickyCtrlRef?: { current: { active: boolean; at: number } }
+  /** Fired when the onData (IME) path applies and consumes the sticky
+   * Ctrl, so the parent's armed state clears with the ref. */
+  onStickyCtrlConsumed?: () => void
 }
 
 export function useTerminal({
@@ -372,11 +375,14 @@ export function useTerminal({
   onDeferredInput,
   deferInput = false,
   stickyCtrlRef: stickyCtrlExternal,
+  onStickyCtrlConsumed,
 }: UseTerminalOptions) {
   const previewSession = useRef({ sessionId, agentType, agentSessionId })
   previewSession.current = { sessionId, agentType, agentSessionId }
   const onPasteFilesRef = useRef(onPasteFiles)
   onPasteFilesRef.current = onPasteFiles
+  const onStickyCtrlConsumedRef = useRef(onStickyCtrlConsumed)
+  onStickyCtrlConsumedRef.current = onStickyCtrlConsumed
   const onPasteErrorRef = useRef(onPasteError)
   onPasteErrorRef.current = onPasteError
   const onDeferredInputRef = useRef(onDeferredInput)
@@ -1322,6 +1328,9 @@ export function useTerminal({
           const { output, consumeCtrl } = applyCtrlModifier(data.slice(0, 1), true)
           if (consumeCtrl) {
             stickyCtrlRef.current = { active: false, at: 0 }
+            // Keep the parent's armed state in sync: the toolbar and the
+            // hardware/quick-key paths read it independently of this ref.
+            onStickyCtrlConsumedRef.current?.()
             data = output + data.slice(1)
           }
         }
