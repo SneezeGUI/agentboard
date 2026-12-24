@@ -967,7 +967,7 @@ describe('SessionManager', () => {
     const created = manager.createWindow(tempDir, 'My Project', 'codex')
     expect(created.name).toBe('My Project-2')
     expect(created.tmuxWindow).toBe(`${sessionName}:2`)
-    expect(created.command).toBe('codex')
+    expect(created.command).toBe("bash -c 'codex; exec bash -i'")
 
     const newWindowCall = runner.calls.find((call) => call[0] === 'new-window')
     expect(newWindowCall).toBeTruthy()
@@ -1667,7 +1667,7 @@ describe('SessionManager', () => {
     expect(newSessionCalls.length).toBe(1)
     expect(newSessionCalls[0]).toContain(sessionName)
     expect(newSessionCalls[0]).toContain('my-project')
-    expect(newSessionCalls[0]).toContain('claude')
+    expect(newSessionCalls[0]).toContain("bash -c 'claude; exec bash -i'")
 
     // Should NOT have called new-window
     const newWindowCalls = runner.calls.filter(
@@ -1677,7 +1677,7 @@ describe('SessionManager', () => {
 
     // Created session should have exactly one window — no orphan shell
     expect(created.name).toBe('my-project')
-    expect(created.command).toBe('claude')
+    expect(created.command).toBe("bash -c 'claude; exec bash -i'")
 
     fs.rmSync(tempDir, { recursive: true, force: true })
   })
@@ -1707,7 +1707,7 @@ describe('SessionManager', () => {
         if (!newSessionCall) throw new Error('expected a new-session call')
         expect(newSessionCall).toContain(expected)
         expect(newSessionCall.indexOf(expected)).toBeLessThan(
-          newSessionCall.indexOf('claude')
+          newSessionCall.indexOf("bash -c 'claude; exec bash -i'")
         )
       }
     } finally {
@@ -1738,8 +1738,8 @@ describe('SessionManager', () => {
     expect(eIdx).toBeGreaterThanOrEqual(0)
     expect(newSessionCall[eIdx + 1]).toBe('CLAUDE_CODE_NO_FLICKER=1')
     // The window command is still parsed correctly despite the injected env flag.
-    expect(newSessionCall).toContain('claude')
-    expect(created.command).toBe('claude')
+    expect(newSessionCall).toContain("bash -c 'claude; exec bash -i'")
+    expect(created.command).toBe("bash -c 'claude; exec bash -i'")
 
     fs.rmSync(tempDir, { recursive: true, force: true })
   })
@@ -1766,6 +1766,27 @@ describe('SessionManager', () => {
       const create = runner.calls.find(call => getTmuxCommand(call) === 'new-window')!
       expect(create[create.indexOf('-t') + 1]).toBe(`${sessionName}:`)
       expect(runner.calls.some(call => call.includes('#{window_index}') || call.includes('base-index'))).toBe(false)
+    } finally { fs.rmSync(tempDir, { recursive: true, force: true }) }
+  })
+
+  test('createWindow wraps the agent command so an exit lands in a shell, not a closed window', () => {
+    const sessionName = 'agentboard-shell-fallback'
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentboard-'))
+    try {
+      const runner = createTmuxRunner([], 0)
+      const manager = new SessionManager(sessionName, {
+        runTmux: runner.runTmux,
+        capturePaneContent: () => makePaneCapture(''),
+        now: () => 1700000000000,
+        terminalColorsEnabled: true,
+      })
+      manager.createWindow(tempDir, 'fallback', 'claude --resume abc123')
+      const call = runner.calls.find(c => getTmuxCommand(c) === 'new-session')!
+      const last = call[call.length - 1]
+      // The launch command runs under bash; when the agent exits, the pane
+      // execs an interactive shell instead of dying (session + scrollback
+      // survive ctrl+c / exit).
+      expect(last).toBe("bash -c 'claude --resume abc123; exec bash -i'")
     } finally { fs.rmSync(tempDir, { recursive: true, force: true }) }
   })
 
@@ -1800,7 +1821,7 @@ describe('SessionManager', () => {
     expect(newSessionCalls.length).toBe(0)
 
     expect(created.name).toBe('second')
-    expect(created.command).toBe('codex')
+    expect(created.command).toBe("bash -c 'codex; exec bash -i'")
 
     fs.rmSync(tempDir, { recursive: true, force: true })
   })

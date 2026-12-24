@@ -7,6 +7,7 @@ import { normalizeProjectPath } from './logDiscovery'
 import { generateSessionName } from './nameGenerator'
 import { logger } from './logger'
 import { resolveProjectPath } from './paths'
+import { shellQuote } from './shellQuote'
 import { TmuxTimeoutError } from './tmuxTimeout'
 import { timedSpawnSync } from './syncSpawnTiming'
 import { isLeakedLaunchEnvVar, sanitizedTmuxEnv } from './tmuxEnv'
@@ -713,6 +714,14 @@ export class SessionManager {
     this.assertNotReservedWindowName(baseName)
 
     const finalCommand = command?.trim() || 'claude'
+    // Keep the window alive when the agent exits: dropping straight out of a
+    // `tmux new-window <claude>` closes the window and loses the session and
+    // its scrollback (ctrl+c / exit on the agent). Run the command under bash
+    // and exec an interactive shell when it finishes — the user lands in a
+    // terminal in the project directory and can resume or continue work.
+    // While the agent runs, pane_current_command is still the agent, so
+    // detection is unchanged.
+    const shellFallbackCommand = `bash -c ${shellQuote(`${finalCommand}; exec bash -i`)}`
     const finalName = this.findAvailableName(baseName, existingWindowNames, nameExists)
 
     // Start the agent with Claude Code fullscreen ("no-flicker") rendering so its
@@ -747,7 +756,7 @@ export class SessionManager {
         '-s', this.sessionName,
         '-n', escapeTmuxFormatArg(launchName),
         '-c', resolvedPath,
-        finalCommand,
+        shellFallbackCommand,
         ...identityCommands(`${this.sessionName}:=${launchName}`),
       ])
       this.configureSessionAndRecordServer()
@@ -762,7 +771,7 @@ export class SessionManager {
         '-t', `${this.sessionName}:`,
         '-n', escapeTmuxFormatArg(launchName),
         '-c', resolvedPath,
-        finalCommand,
+        shellFallbackCommand,
         // Match the unique launch name exactly; another client may change
         // the current window before the queued identity commands execute.
         ...identityCommands(`${this.sessionName}:=${launchName}`),
