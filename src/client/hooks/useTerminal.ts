@@ -2045,9 +2045,15 @@ export function useTerminal({
         // document listeners. A same-mode rewrite is never safe.
         const terminal = terminalRef.current
         if (terminal) {
+          // Transcript-mode sessions (claude-type) never get xterm mouse
+          // tracking: an app that enables mouse would otherwise own the
+          // wheel and the custom handler (and the transcript overlay) would
+          // never run. Claude Code's own wheel handling proved unreliable
+          // here — the wire transcript is the history surface instead.
+          const wantTracking = nextAppMouse && !transcriptWheelModeRef.current
           const mode = terminal.modes.mouseTrackingMode
-          if (nextAppMouse ? mode !== 'drag' : mode !== 'none') {
-            writeTerminal(nextAppMouse ? ENABLE_MOUSE_TRACKING : DISABLE_MOUSE_TRACKING)
+          if (wantTracking ? mode !== 'drag' : mode !== 'none') {
+            writeTerminal(wantTracking ? ENABLE_MOUSE_TRACKING : DISABLE_MOUSE_TRACKING)
           }
         }
 

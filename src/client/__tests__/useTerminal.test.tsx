@@ -2041,6 +2041,74 @@ describe('useTerminal', () => {
     })
   })
 
+  test('transcriptWheelMode: appMouse=true does not enable tracking; wheel-up opens transcript', async () => {
+    globalAny.navigator = {
+      userAgent: 'Chrome',
+      platform: 'MacIntel',
+      maxTouchPoints: 0,
+      clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') },
+    } as unknown as Navigator
+
+    const sendCalls: Array<Record<string, unknown>> = []
+    const listeners: Array<(message: ServerMessage) => void> = []
+    let opened = 0
+    const { container } = createContainerMock()
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <TerminalHarness
+          sessionId="session-1"
+          tmuxTarget="agentboard:@1"
+          sendMessage={(message) => { sendCalls.push(message) }}
+          subscribe={(listener) => {
+            listeners.push(listener); listener({ type: 'terminal-ready', sessionId: 'session-1' })
+            return () => {}
+          }}
+          theme={{ background: '#000' }}
+          fontSize={12}
+          transcriptWheelMode
+          onOpenTranscript={() => { opened += 1 }}
+        />,
+        { createNodeMock: () => container },
+      )
+      await Promise.resolve()
+    })
+
+    const terminal = TerminalMock.instances[0]
+    if (!terminal) throw new Error('Expected terminal instance')
+
+    // The pane's app claims the mouse (Claude Code does while running), but a
+    // transcript-mode session must keep xterm tracking off — otherwise the
+    // custom wheel handler (and the overlay) can never run.
+    act(() => {
+      listeners[0]?.({
+        type: 'tmux-copy-mode-status',
+        sessionId: 'session-1',
+        inCopyMode: false,
+        appMouse: true,
+      })
+    })
+    // No ENABLE ever lands (tracking stays off; no DISABLE needed since the
+    // mode never desynced from 'none').
+    expect(terminal.writes.some((write) => write.includes('\x1b[?1002h'))).toBe(false)
+    expect(terminal.modes.mouseTrackingMode).toBe('none')
+
+    terminal.writes.length = 0
+    sendCalls.length = 0
+    terminal.scrollLinesCalls.length = 0
+    act(() => {
+      terminal.emitWheel({ deltaY: -30, target: container } as unknown as WheelEvent)
+    })
+    expect(opened).toBe(1)
+    expect(sendCalls.some((call) => call.type === 'tmux-enter-copy-mode')).toBe(false)
+    expect(sendCalls.some((call) => call.type === 'terminal-input')).toBe(false)
+
+    act(() => {
+      renderer.unmount()
+    })
+  })
+
   test('copy-mode status re-enables tracking and forwards mouse SGR onData', async () => {
     globalAny.navigator = {
       userAgent: 'Chrome',
