@@ -351,6 +351,11 @@ interface UseTerminalOptions {
   /** Fired when the onData (IME) path applies and consumes the sticky
    * Ctrl, so the parent's armed state clears with the ref. */
   onStickyCtrlConsumed?: () => void
+  /** Route wheel-up to the conversation transcript instead of tmux copy
+   * mode (claude-type TUIs redraw in place — tmux holds only fragments). */
+  transcriptWheelMode?: boolean
+  /** Called on the first wheel-up while transcriptWheelMode is active. */
+  onOpenTranscript?: () => void
 }
 
 export function useTerminal({
@@ -376,6 +381,8 @@ export function useTerminal({
   deferInput = false,
   stickyCtrlRef: stickyCtrlExternal,
   onStickyCtrlConsumed,
+  transcriptWheelMode = false,
+  onOpenTranscript,
 }: UseTerminalOptions) {
   const previewSession = useRef({ sessionId, agentType, agentSessionId })
   previewSession.current = { sessionId, agentType, agentSessionId }
@@ -383,6 +390,10 @@ export function useTerminal({
   onPasteFilesRef.current = onPasteFiles
   const onStickyCtrlConsumedRef = useRef(onStickyCtrlConsumed)
   onStickyCtrlConsumedRef.current = onStickyCtrlConsumed
+  const transcriptWheelModeRef = useRef(transcriptWheelMode)
+  transcriptWheelModeRef.current = transcriptWheelMode
+  const onOpenTranscriptRef = useRef(onOpenTranscript)
+  onOpenTranscriptRef.current = onOpenTranscript
   const onPasteErrorRef = useRef(onPasteError)
   onPasteErrorRef.current = onPasteError
   const onDeferredInputRef = useRef(onDeferredInput)
@@ -692,6 +703,14 @@ export function useTerminal({
 
     const buf = terminal.buffer.active
     const atBottom = !buf || buf.viewportY + terminal.rows >= buf.length
+    if (lines < 0 && transcriptWheelModeRef.current) {
+      // Claude-type TUIs (Claude Code/Ink) redraw the viewport in place: the
+      // pane keeps only redraw fragments, so copy mode cannot show the real
+      // conversation. Surface the wire transcript overlay instead — the
+      // parent opens it over the terminal surface.
+      onOpenTranscriptRef.current?.()
+      return
+    }
     if (lines < 0) {
       // Wheel-up reads the pane's REAL tmux scrollback: engage copy mode on
       // the first gesture. The local xterm buffer only holds redraw frames

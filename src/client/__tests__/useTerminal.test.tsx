@@ -402,6 +402,8 @@ function TerminalHarness(props: {
   deferInput?: boolean
   stickyCtrlRef?: { current: { active: boolean; at: number } }
   onStickyCtrlConsumed?: () => void
+  transcriptWheelMode?: boolean
+  onOpenTranscript?: () => void
 }) {
   const { containerRef, isTmuxCopyMode } = useTerminal({
     ...props,
@@ -2929,6 +2931,57 @@ describe('useTerminal', () => {
     ])
     expect(consumed).toBe(1)
 
+    act(() => { renderer.unmount() })
+  })
+
+  test('transcriptWheelMode routes wheel-up to the transcript overlay, not copy mode', async () => {
+    globalAny.navigator = {
+      userAgent: 'Chrome',
+      platform: 'MacIntel',
+      maxTouchPoints: 0,
+      clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') },
+    } as unknown as Navigator
+
+    const sendCalls: Array<Record<string, unknown>> = []
+    const listeners: Array<(message: ServerMessage) => void> = []
+    let opened = 0
+    const { container } = createContainerMock()
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <TerminalHarness
+          sessionId="session-1"
+          tmuxTarget="agentboard:@1"
+          sendMessage={(message) => { sendCalls.push(message) }}
+          subscribe={(listener) => {
+            listeners.push(listener); listener({ type: 'terminal-ready', sessionId: 'session-1' })
+            return () => {}
+          }}
+          theme={{ background: '#000' }}
+          fontSize={12}
+          transcriptWheelMode
+          onOpenTranscript={() => { opened += 1 }}
+        />,
+        { createNodeMock: () => container },
+      )
+      await Promise.resolve()
+    })
+
+    const terminal = TerminalMock.instances[0]
+    if (!terminal) throw new Error('Expected terminal instance')
+
+    act(() => {
+      terminal.emitWheel({ deltaY: -30 } as WheelEvent)
+    })
+    // The transcript overlay opens; tmux copy mode is not engaged and no
+    // local scroll happens (tmux holds no readable history for these TUIs).
+    expect(opened).toBe(1)
+    expect(sendCalls.filter((call) => call.type === 'tmux-enter-copy-mode')).toEqual([])
+    expect(terminal.scrollLinesCalls).toEqual([])
+
+    // The flag only re-routes wheel-up: copy-mode wheels still convert to
+    // scroll commands if a mode was engaged by other means.
     act(() => { renderer.unmount() })
   })
 
